@@ -1,35 +1,41 @@
 import requests
 from collections import defaultdict
 import time
-from config import API_KEY
+
+def _openalex_abstract_from_index(inverted_index):
+    if not inverted_index:
+        return ""
+    max_position = max(max(pos_list) for pos_list in inverted_index.values() if pos_list)
+    words = [""] * (max_position + 1)
+    for token, positions in inverted_index.items():
+        for pos in positions:
+            words[pos] = token
+    return " ".join(word for word in words if word).strip()
+
 
 def search_semantic_scholar(query, coarse_domain, limit=5, year=None, baseline=False):
-    url = "http://api.semanticscholar.org/graph/v1/snippet/search"
-    # Valid Semantic Scholar domains
-    valid_domains = {
-        "Computer Science", "Medicine", "Chemistry", "Biology", "Materials Science",
-        "Physics", "Geology", "Psychology", "Art", "History", "Geography",
-        "Sociology", "Business", "Political Science", "Economics", "Philosophy",
-        "Mathematics", "Engineering", "Environmental Science",
-        "Agricultural and Food Sciences", "Education", "Law", "Linguistics"
+    """
+    Backwards-compatible search wrapper that now queries OpenAlex.
+    """
+    del baseline  # retained in signature for compatibility
+
+    url = "https://api.openalex.org/works"
+    query_params = {
+        "search": query,
+        "per-page": limit,
     }
-    query_params = {"query": query, "limit": limit}
-
-    if coarse_domain in valid_domains:
-        query_params["fieldsOfStudy"] = coarse_domain
+    filters = []
+    if coarse_domain:
+        filters.append(f"primary_topic.field.display_name.search:{coarse_domain}")
     if year is not None:
-        query_params["year"] = f"-{year-1}"
+        filters.append(f"from_publication_date:1000-01-01,to_publication_date:{year-1}-12-31")
+    if filters:
+        query_params["filter"] = ",".join(filters)
 
-    if baseline:
-        headers = {"x-api-key": API_KEY}
-    else:
-        headers = {"x-api-key": API_KEY}
-    
-    print(f"\t -Searching Semantic Scholar for query: {query} in domain: {coarse_domain}.")
+    print(f"\t -Searching OpenAlex for query: {query} in domain: {coarse_domain}.")
 
     while True:
-        response = requests.get(url, params=query_params, headers=headers, allow_redirects=True)
-        
+        response = requests.get(url, params=query_params, allow_redirects=True)
         if response.status_code == 200:
             break
         elif response.status_code == 429:
@@ -38,43 +44,18 @@ def search_semantic_scholar(query, coarse_domain, limit=5, year=None, baseline=F
             time.sleep(retry_after)
         else:
             response.raise_for_status()
-    
-    if response.status_code == 200:
-        return_response = response.json()['data']
-        if len(return_response) == 0:
-            print(f"\t -No results found for query: {query} in domain: {coarse_domain}.")
-        return return_response
-    else:
-        response.raise_for_status()
 
-def fetch_paper_details(paper_id):
-    url = f"http://api.semanticscholar.org/graph/v1/paper/CorpusId:{paper_id}"
-    params = {
-        "fields": "title,abstract"
-    }
-    headers = {"x-api-key": API_KEY}
-    
-    while True:
-        response = requests.get(url, params=params, headers=headers, allow_redirects=True)
-        
-        if response.status_code == 200:
-            return response.json()
-        elif response.status_code == 429:
-            retry_after = int(response.headers.get('Retry-After', 10))
-            print(f"Rate limited. Retrying after {retry_after} seconds...")
-            time.sleep(retry_after)
-        else:
-            response.raise_for_status()
+    return_response = response.json().get("results", [])
+    if len(return_response) == 0:
+        print(f"\t -No results found for query: {query} in domain: {coarse_domain}.")
+    return return_response
 
 def collect_snippets(response):
     snippets = defaultdict(list)
     for item in response:
-        title = item.get('paper', {}).get('title', '')
-        text = item.get('snippet', {}).get('text', '')
-        if title.strip() == text.strip():
-            paper_info = fetch_paper_details(item.get('paper', {}).get('corpusId', ''))
-            text = paper_info.get('abstract', '')
-        
+        title = item.get("title", "")
+        text = _openalex_abstract_from_index(item.get("abstract_inverted_index", {}))
+
         if text:
             snippets[title].append(text.strip())
         else:

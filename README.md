@@ -28,7 +28,7 @@ pip install -r requirements.txt
 ```
 
 ### 2) Configure API keys
-`search.py` reads Semantic Scholar credentials from `config.py` (`API_KEY`).
+Literature retrieval uses OpenAlex (`https://api.openalex.org`) and does not require an API key for normal usage.
 
 ### 3) Run the pipeline
 Default run (uses `data/cross-domain-inspiration-relations.json`):
